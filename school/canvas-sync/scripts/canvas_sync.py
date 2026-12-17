@@ -250,6 +250,12 @@ def read_log(p: Path) -> list[dict]:
     return events
 
 
+def folder_key(folder: Path, log: Path) -> str:
+    """Relative to the log when it sits above the folder, so the two can move together."""
+    home = log.parent
+    return "./" + folder.relative_to(home).as_posix() if home in folder.parents and home != Path.home() else str(folder)
+
+
 def replay(events: list[dict], course: str, folder: str) -> dict[str, dict]:
     """Latest event per path for one course in one folder."""
     state = {}
@@ -296,7 +302,8 @@ def canvas_view(e: dict) -> dict:
     return {**e, "sha256": e.get("canvas_sha256")}
 
 
-def plan_course(course: str, folder: Path, listing: dict, state: dict, skip: set, restore: set) -> list[dict]:
+def plan_course(course: str, folder: Path, listing: dict, state: dict, skip: set, restore: set,
+                max_mb: float | None = None) -> list[dict]:
     by_id = {e["id"]: e for e in state.values() if e.get("id")}
     local: dict[tuple, list[str]] = {}
     if folder.is_dir():
@@ -368,6 +375,8 @@ def plan_course(course: str, folder: Path, listing: dict, state: dict, skip: set
         else:
             item["action"] = "updated" if here == prev.get("sha256") else "conflict"
 
+        if item["action"] in FETCH and max_mb and (f.get("size") or 0) > max_mb * 1e6 and key not in restore:
+            item["action"] = "too_big"  # not logged, so it is listed again until someone fetches it
         if item["action"] == "conflict":  # the student's file stays; Canvas's lands beside it
             base, n = with_suffix(rel, "(Canvas copy)"), 2
             side = base
@@ -383,7 +392,7 @@ def plan_course(course: str, folder: Path, listing: dict, state: dict, skip: set
     if not listing.get("partial"):
         for rel, e in state.items():
             if rel.lower() not in claimed and e["action"] != "gone":
-                items.append({**{k: e.get(k) for k in ("course", "folder", "id", "path", "canvas_path", "size", "modified_at")},
+                items.append({**{k: e.get(k) for k in ("course", "id", "path", "canvas_path", "size", "modified_at")}, "folder": str(folder),
                               "sha256": e.get("canvas_sha256"), "baseline": e.get("sha256"),
                               "key": e.get("id") or rel, "action": "gone"})
     return items
@@ -410,7 +419,8 @@ def cmd_plan(a) -> int:
         listing = load_json(listings[c])
         if not isinstance(listing, dict) or "files" not in listing or any("path" not in f for f in listing["files"]):
             sys.exit(f"{listings[c]} is not a listing; make one with list, normalize or scan")
-        items += plan_course(c, folder, listing, replay(events, c, str(folder)), set(a.skip), set(a.restore))
+        items += plan_course(c, folder, listing, replay(events, c, folder_key(folder, log)), set(a.skip), set(a.restore),
+                             a.max_mb)
     for i in items:
         if i["action"] in FETCH:  # unique per version, so a reused staging folder cannot serve an old file
             tag = "|".join(str(i.get(k)) for k in ("course", "key", *VERSION_KEYS))
@@ -529,9 +539,9 @@ def cmd_apply(a) -> int:
                 failed.append(f"{i['path']}: {why}")
                 action = "failed"
         counts[i["course"]][action] = counts[i["course"]].get(action, 0) + 1
-        if action in ("unchanged", "locked", "failed"):
+        if action in ("unchanged", "locked", "too_big", "failed"):
             continue
-        e = {"event": "file", "run": run, "action": action, "course": i["course"], "folder": i["folder"],
+        e = {"event": "file", "run": run, "action": action, "course": i["course"], "folder": folder_key(Path(i["folder"]), log),
              "id": i.get("id"), "path": i["path"], "canvas_path": i.get("canvas_path"),
              "size": i.get("size"), "modified_at": i.get("modified_at"),
              "sha256": i.get("local_sha256") or i.get("baseline"),
@@ -540,7 +550,7 @@ def cmd_apply(a) -> int:
             if i.get(k):
                 e[k] = i[k]
         events.append({k: v for k, v in e.items() if v is not None})
-    events.append({"event": "run", "run": run, "map": plan["map"], "counts": counts})
+    events.append({"event": "run", "run": run, "map": {c: folder_key(Path(f), log) for c, f in plan["map"].items()}, "counts": counts})
     append_log(log, events)
     for c, n in counts.items():
         print(f"{c}: {', '.join(f'{v} {k}' for k, v in n.items()) or 'no files'}")
@@ -589,6 +599,7 @@ def main() -> int:
     p.add_argument("--listing", action="append", required=True, metavar="COURSE=FILE")
     p.add_argument("--skip", action="append", default=[], metavar="KEY", help="do not fetch this version; remembered")
     p.add_argument("--restore", action="append", default=[], metavar="KEY", help="fetch a skipped or removed file again")
+    p.add_argument("--max-mb", type=float, metavar="N", help="list files larger than this, but do not fetch them")
     p.add_argument("--log", default=DEFAULT_LOG)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_plan)

@@ -7,7 +7,7 @@ description: Sync files from Canvas LMS courses into local folders, adding new a
 
 Copies course files from Canvas into folders the user names. The folders are the user's: they may already hold notes, annotated copies and their own organization. The sync adds what is missing, updates what Canvas changed, and leaves everything else alone. It only reads from Canvas and never deletes a local file.
 
-`scripts/canvas_sync.py` (Python 3.9+, no dependencies) decides what changed and puts files in place. How the file list and the files are obtained is up to you. Run the script with `--help` for all options.
+`scripts/canvas_sync.py` (Python 3.9+, no dependencies) decides what changed and puts files in place. It runs on the user's own computer, where the folders are. How the file list and the files are obtained is up to you. Run the script with `--help` for all options.
 
 ## 1. Get the course-to-folder mapping
 
@@ -54,13 +54,13 @@ A token gives the same access as the user's password. **Never ask for it in chat
    - **macOS:** `security add-generic-password -U -a "$USER" -s canvas-token -w` (it prompts for the token)
    - **Linux:** `secret-tool store --label="Canvas token" service canvas-token` (it prompts)
    - **Windows PowerShell:** `Read-Host "Token" -AsSecureString | ConvertFrom-SecureString | Set-Content "$HOME\.canvas-token"` (encrypted to their Windows account)
-   - **Password manager with a CLI, or a hosted agent with a secrets setting:** use that, exposed as `CANVAS_TOKEN`.
+   - **Password manager with a CLI:** use that, exposed as `CANVAS_TOKEN`.
 3. You load it only into the commands that need it (`list` and `download`), without printing it:
    - **macOS:** `CANVAS_TOKEN="$(security find-generic-password -s canvas-token -w)" python3 …`
    - **Linux:** `CANVAS_TOKEN="$(secret-tool lookup service canvas-token)" python3 …`
    - **Windows PowerShell:** `$env:CANVAS_TOKEN = [Net.NetworkCredential]::new('', (Get-Content "$HOME\.canvas-token" | ConvertTo-SecureString)).Password; python …; Remove-Item Env:CANVAS_TOKEN`
 
-If you cannot reach a secret store from where you run, use the by-hand method instead of asking for the token. Tell the user they can delete the token in the same Canvas settings page at any time.
+If there is no secret store, use the by-hand method instead of asking for the token. Tell the user they can delete the token in the same Canvas settings page at any time.
 
 ## 3. Plan
 
@@ -90,6 +90,7 @@ Repeat `--map` and `--listing` for each course. `plan` changes nothing. It print
 | `removed` | The user deleted or renamed it; it is not downloaded again |
 | `declined` | The user chose to skip this version |
 | `locked` | Not open to students yet |
+| `too_big` | Larger than `--max-mb N`, if you passed it; not fetched, and listed again next time |
 | `gone` | No longer on Canvas; the local copy stays |
 
 Show the user the plan: counts, names and total size per course, with conflicts and very large files called out. Wait for a yes, unless they already told you to go ahead or this is a scheduled run. To leave a file out, plan again with `--skip KEY`; it stays out until Canvas has a new version. `--restore KEY` brings back a skipped or removed file. If the plan prints a `WARNING` about earlier dates, the listing is wrong: rebuild it from the raw result and plan again. A scheduled run must stop there and report it instead of applying. If a folder that was synced before shows mostly `added` files, suspect a wrong mapping or a mangled listing and check before going on.
@@ -121,6 +122,6 @@ The log is both the history and the memory of what was synced, so do not edit, t
 python3 $S history --since 2026-01-01 [--course 101]
 ```
 
-Pass `--log PATH` to `plan` and `history` only if the home folder does not persist between runs, as in some sandboxes. Use a dot-file in a folder that does persist, and the same path every time.
+`--log PATH` on `plan` and `history` keeps the log somewhere else, such as in a hidden file beside the course folders. Folders below it are then recorded relative to it, so they can be moved or mounted elsewhere together. Use the same log every time.
 
 If the log is missing, or a course is mapped to a new folder, the next run compares by name and size: matching files are adopted, and differing ones are treated as conflicts, so nothing is lost.
