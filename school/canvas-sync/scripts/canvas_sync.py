@@ -342,6 +342,11 @@ def plan_course(course: str, folder: Path, listing: dict, state: dict, skip: set
         item["before"] = here
         # What we last knew to be Canvas's own bytes; anything else on disk is the student's.
         item["baseline"] = (prev or {}).get("sha256") or here
+        # A new date is not proof of new contents; apply compares the fetched bytes with these.
+        item["known"] = None if key in restore else (prev or {}).get("sha256")
+        item["mine"] = here
+        item["backdated"] = bool(prev and f["id"] and prev.get("id") == f["id"] and f.get("modified_at")
+                                 and f["modified_at"] < (prev.get("modified_at") or ""))
 
         if key in skip:
             item["action"] = "declined"
@@ -428,6 +433,10 @@ def cmd_plan(a) -> int:
                 note = f"  (yours stays: {i['beside']})" if i.get("beside") else ""
                 note += f"  (opens: {i['unlock']})" if i.get("unlock") not in (None, True) else ""
                 print(f"  {i['action']:<9} {i['path']}{size}{note}  [{i['key']}]")
+        back = sum(bool(i.get("backdated")) for i in mine)
+        if back:
+            print(f"  WARNING: {back} files are dated earlier than the version already synced. Canvas dates only move\n"
+                  "  forward, so this listing is probably wrong (created_at used as modified_at?). Rebuild it first.")
     return 0
 
 
@@ -480,6 +489,13 @@ def place(i: dict, staged: Path) -> str | None:
         with staged.open("rb") as f:
             if f.read(512).lstrip().lower().startswith((b"<!doctype html", b"<html")):
                 return "is a web page, probably a sign-in page"
+    i["local_sha256"] = got
+    if got in (i.get("known"), i.get("mine")):  # only the date moved, or the student already has this version
+        i["action"] = "removed" if i["mine"] is None else "redated" if got == i["known"] else "adopted"
+        if i.get("beside"):  # a planned (Canvas copy) is not needed after all
+            i["path"] = i.pop("beside")
+            i.pop("was", None)
+        return None
     folder = Path(i["folder"])
     folder.mkdir(parents=True, exist_ok=True)
     target = inside(folder, i["path"])
@@ -494,7 +510,6 @@ def place(i: dict, staged: Path) -> str | None:
         os.replace(tmp, target)
     finally:
         Path(tmp).unlink(missing_ok=True)
-    i["local_sha256"] = got
     return None
 
 
@@ -509,6 +524,7 @@ def cmd_apply(a) -> int:
                 why = place(i, staging / i["stage_as"])
             except OSError as e:
                 why = e.strerror or str(e)
+            action = i["action"]
             if why:
                 failed.append(f"{i['path']}: {why}")
                 action = "failed"

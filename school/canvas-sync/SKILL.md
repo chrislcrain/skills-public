@@ -41,6 +41,8 @@ If no method is given and none is available, suggest an API token and walk the u
 ]}
 ```
 
+**Never retype or summarize a file list.** Save the tool's raw result to a file and run `normalize` on it, however short the list is. Copying by hand is how fields get mixed up: `modified_at` is the date the contents changed, while `created_at` and `updated_at` are different dates, and using one of them makes unchanged files look new. If the date contents changed is not available, leave `modified_at` out.
+
 Set `partial` to true if the list may not cover the whole course, so missing files are not reported as gone from Canvas.
 
 ### Canvas API token
@@ -84,12 +86,13 @@ Repeat `--map` and `--listing` for each course. `plan` changes nothing. It print
 | `updated` | Canvas has a new version and the local copy is untouched; will be replaced |
 | `conflict` | The local file differs from what was synced; it stays, and Canvas's version lands beside it as `name (Canvas copy).ext` |
 | `adopted` | Already on disk, or moved by the user; recorded where it is, not downloaded |
+| `redated` | Only appears after `apply`: Canvas has a new date but the same contents, so nothing was written |
 | `removed` | The user deleted or renamed it; it is not downloaded again |
 | `declined` | The user chose to skip this version |
 | `locked` | Not open to students yet |
 | `gone` | No longer on Canvas; the local copy stays |
 
-Show the user the plan: counts, names and total size per course, with conflicts and very large files called out. Wait for a yes, unless they already told you to go ahead or this is a scheduled run. To leave a file out, plan again with `--skip KEY`; it stays out until Canvas has a new version. `--restore KEY` brings back a skipped or removed file. If a folder that was synced before shows mostly `added` files, suspect a wrong mapping or a mangled listing and check before going on.
+Show the user the plan: counts, names and total size per course, with conflicts and very large files called out. Wait for a yes, unless they already told you to go ahead or this is a scheduled run. To leave a file out, plan again with `--skip KEY`; it stays out until Canvas has a new version. `--restore KEY` brings back a skipped or removed file. If the plan prints a `WARNING` about earlier dates, the listing is wrong: rebuild it from the raw result and plan again. A scheduled run must stop there and report it instead of applying. If a folder that was synced before shows mostly `added` files, suspect a wrong mapping or a mangled listing and check before going on.
 
 ## 4. Fetch and apply
 
@@ -100,7 +103,9 @@ python3 $S apply --plan $T/plan.json --staging $T/files
 
 When fetching another way, skip `download` and save each file to the staging directory under the `stage_as` name given in `plan.json`.
 
-`apply` checks each file's size, refuses sign-in pages saved as documents, and refuses to replace a file that changed after the plan was made. Failed files are not logged, so the next run offers them again. Delete the temporary directory afterwards.
+A new date on Canvas does not always mean new contents. `apply` compares what it fetched with the last synced version and with the file on disk, and when the contents match it records the date and writes no file and no copy.
+
+`apply` also checks each file's size, refuses sign-in pages saved as documents, and refuses to replace a file that changed after the plan was made. Failed files are not logged, so the next run offers them again. Delete the temporary directory afterwards.
 
 ## 5. Report
 

@@ -113,6 +113,55 @@ class SyncTest(Base):
         self.assertEqual(self.sync([self.f("7", "a.txt", "one")], "--restore", "7"), {"7": "added"})
         self.assertEqual(self.read("a.txt"), "one")
 
+    def names(self):
+        return sorted(p.relative_to(self.dest).as_posix() for p in self.dest.rglob("*") if p.is_file())
+
+    def last(self):
+        return [e for e in cs.read_log(self.log) if e["event"] == "file"][-1]
+
+    def test_new_date_with_same_bytes_places_nothing(self):
+        self.sync([self.f("7", "a.txt", "one")])
+        before = (self.dest / "a.txt").stat()
+        self.sync([self.f("7", "a.txt", "one", "2026-02-01T00:00:00Z")])
+        self.assertEqual((self.names(), self.last()["action"]), (["a.txt"], "redated"))
+        self.assertEqual((self.dest / "a.txt").stat().st_ino, before.st_ino)
+        # The new date is recorded, so it is not fetched again.
+        self.assertEqual(self.sync([self.f("7", "a.txt", "one", "2026-02-01T00:00:00Z")]), {"7": "unchanged"})
+
+    def test_new_date_with_same_bytes_leaves_an_edited_file_alone(self):
+        self.sync([self.f("7", "a.txt", "one")])
+        (self.dest / "a.txt").write_text("my notes")
+        for day in "234":
+            self.sync([self.f("7", "a.txt", "one", f"2026-02-0{day}T00:00:00Z")])
+        self.assertEqual((self.names(), self.read("a.txt")), (["a.txt"], "my notes"))
+        # A real change afterwards is still kept apart from the edits.
+        self.sync([self.f("7", "a.txt", "two", "2026-03-01T00:00:00Z")])
+        self.assertEqual((self.names(), self.read("a.txt")), (["a (Canvas copy).txt", "a.txt"], "my notes"))
+
+    def test_new_date_with_same_bytes_does_not_revive_a_deleted_file(self):
+        self.sync([self.f("7", "a.txt", "one")])
+        (self.dest / "a.txt").unlink()
+        self.sync([self.f("7", "a.txt", "one", "2026-02-01T00:00:00Z")])
+        self.assertEqual((self.names(), self.last()["action"]), ([], "removed"))
+        self.sync([self.f("7", "a.txt", "one", "2026-02-01T00:00:00Z")], "--restore", "7")
+        self.assertEqual(self.names(), ["a.txt"])
+
+    def test_version_the_student_already_fetched_is_adopted(self):
+        self.sync([self.f("7", "a.txt", "one")])
+        (self.dest / "a.txt").write_text("two")
+        self.sync([self.f("7", "a.txt", "two", "2026-02-01T00:00:00Z")])
+        self.assertEqual((self.names(), self.last()["action"]), (["a.txt"], "adopted"))
+        self.assertEqual(self.sync([self.f("7", "a.txt", "three", "2026-03-01T00:00:00Z")]), {"7": "updated"})
+
+    def test_dates_that_go_backwards_are_flagged(self):
+        self.sync([self.f("7", "a.txt", "one", "2026-02-01T00:00:00Z")])
+        for at, flagged in (("2026-01-01T00:00:00Z", True), ("2026-03-01T00:00:00Z", False)):
+            lst = self.tmp / "dates.json"
+            lst.write_text(json.dumps({"files": [{"id": "7", "path": "a.txt", "size": 3, "modified_at": at}]}))
+            _, out = self.run_cli("plan", "--map", f"1={self.dest}", "--listing", f"1={lst}", "--log", self.log,
+                                  "--out", self.tmp / "dates-plan.json")
+            self.assertEqual("WARNING" in out, flagged)
+
     def test_skip_is_remembered_until_a_new_version(self):
         f = self.f("9", "lecture.mp4", "big")
         self.assertEqual(self.sync([f], "--skip", "9"), {"9": "declined"})
