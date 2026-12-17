@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -64,6 +65,26 @@ class SyncTest(Base):
         self.assertEqual(self.sync([self.f("7", "W1/a.txt", "two", "2026-02-01T00:00:00Z")]), {"7": "updated"})
         self.assertEqual(self.read("W1/a.txt"), "two")
         self.assertEqual([p.name for p in self.dest.rglob("*") if p.name.startswith(".")], [])
+
+    def test_log_beside_the_folders_survives_a_move(self):
+        self.sync([self.f("7", "a.txt", "one")])
+        (self.dest / "a.txt").write_text("my notes")
+        moved = self.tmp.parent / (self.tmp.name + "-moved")
+        moved.mkdir()
+        self.addCleanup(shutil.rmtree, moved, True)
+        for p in (self.dest, self.log):
+            p.rename(moved / p.name)
+        self.dest, self.log = moved / self.dest.name, moved / self.log.name
+        self.assertEqual(self.sync([self.f("7", "a.txt", "one")]), {"7": "unchanged"})
+        self.assertEqual(self.sync([]), {"7": "gone"})
+        self.assertEqual(json.loads(self.log.read_text().splitlines()[0])["folder"], "./Stats")
+
+    def test_size_limit_lists_but_does_not_fetch(self):
+        big = [self.f("7", "a.mp4", "x" * 2000)]
+        for _ in range(2):
+            self.assertEqual(self.sync(big, "--max-mb", "0.001"), {"7": "too_big"})
+        self.assertFalse((self.dest / "a.mp4").exists())
+        self.assertEqual(self.sync(big, "--max-mb", "0.001", "--restore", "7"), {"7": "added"})
 
     def test_edited_file_is_never_overwritten(self):
         self.sync([self.f("7", "a.txt", "one")])
