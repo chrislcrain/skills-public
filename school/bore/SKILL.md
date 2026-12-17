@@ -1,108 +1,116 @@
 ---
 name: bore
-description: Build an interactive practice-problem web app from study materials the user names, with drills grouped by course session, generated problems per type, regeneration, answer checking with error diagnosis, a hint module, and downloadable Markdown study guides. Use for practice problems, drills, quizzes, problem sets or exam prep.
+description: Build an interactive concept lab from course materials, with one lab per lecture. Each lab has short concept slide decks with visuals the student can move and an explainer for each slide, plus practice drills that generate new problems, check answers, name the likely mistake and give hints. Use for exam prep, practice problems, drills, quizzes, problem sets, or turning lectures into something to study from.
 ---
 
 # Bore
 
-Builds one self-contained interactive HTML page (published as an artifact) from the study materials the user specifies. The page generates problems of each type, lets the user generate new ones, checks answers, diagnoses likely errors or shows a concept guide, and provides a hint module. Drills are organized by course session: one group per session (or run of sessions), in syllabus order, each group holding the drills for the concepts taught in it. Every page also ships two downloadable Markdown study guides (section 4), organized the same way: one specific to the problem on screen, one that covers every type. The user talks through these with an AI study agent, so they are written to be pasted into a chat.
+Turns a course into one self-contained web page: a lab per lecture, where the student first sees each concept and then drills it. The design, navigation, grading, study guides, Excel export and tutor are already built. **You write one file, the course content.**
 
-## 1. Intake
+| File | Purpose |
+| --- | --- |
+| `assets/course.example.js` | A small working course. Read it first; it shows every shape and field. |
+| `assets/engine.js` | The app. Part 1 lists the helpers a course may use. |
+| `assets/lab.css` | The design. |
+| `scripts/lab.mjs` | `check` tests a course; `build` checks it and writes the page. Node 18+, no dependencies. |
 
-- Get the materials: uploaded files, Drive files, CourseWorks files (use get_file, not web fetch), or pasted text. Read them with the file-reading or pdf-reading skill before designing anything.
-- Read the syllabus (or course schedule) to get the session list: each session's number, date and topic. If the instructor posts a course summary or a "not covered" list, read it too and leave those topics out.
-- Ask a question only if the materials are ambiguous about which problem types matter. Otherwise infer types from worked examples, problem sets and exam sections.
-- A problem type is a recurring structure that is solved with one method. For each type, record: the concept it tests, the session it belongs to, the solution steps, the formulas, and the typical mistakes. Take mistakes from the materials (solution keys, instructor notes) where possible. Label anything you infer as inferred and tell the user.
-- For each type, also record its source (the homework question, exam question or case it is modeled on). Model problem styles on the course's own homework and exams; do not invent formats the materials never use. The study guides cite the source.
+Do not edit the engine or the styles for one course, and do not rewrite them by hand. If the student asks for something they cannot do, copy `assets/` and `scripts/` together into the working folder, change the copy, and say so.
 
-## 2. Build the type catalog
+## 1. Read the materials
 
-Write a session map and one JavaScript entry per type.
+- Get every lecture's slides, the homework with solutions, past exams, the syllabus, and any list of what is or is not covered. Read them all before designing. If a lecture has no materials, say so; do not fill it in from general knowledge.
+- Build the lecture list from the syllabus: number, date, topic. Leave out what the instructor says is not covered.
+- Note the exam's date, time zone, format and allowed tools, and the course's own vocabulary, notation and conventions. Use those, even where another textbook differs.
+- Ask only when the materials leave a real choice, such as which of two exams this is for. Otherwise decide and mention it.
 
-**Session map (`SESSIONS`):** an ordered array of `{label, concept, types[]}` in syllabus order, for example `{label:'Session 3', concept:'The statement of cash flows', types:['fried','scf']}`. A concept taught across several sessions gets one group labeled with the range (`Sessions 4–5`). Types that integrate the whole course (for example an annual-report analysis) go in the session where they are taught, or last. Every type appears in exactly one group. The page, the full study guide and the per-problem guide all read this map, so they stay in the same order.
+## 2. Plan the labs
 
-Each type entry has:
+**One lab per lecture**, in syllabus order. Give a lecture two labs only if it taught two unrelated topics, and join two lectures only if they taught one topic together; then label it with both ("Lectures 4–5"). For each lab, list:
 
-- `id`, `name`, `concept`, `session` (the group label), and `levels` (for example easy, medium, hard).
-- `generate(rng, level)` returns `{prompt, params, answer, answerKind, tolerance}`. Compute the answer in code from the sampled params. Never hand-write answers, so the generator cannot drift from the math. Use a seeded RNG so a problem can be reproduced from its seed.
-- `answerKind` is one of `numeric` (with tolerance and unit handling), `choice` (multiple choice), or `text` (normalized string, with an explicit list of accepted equivalents).
-- `solutionSteps(params)` returns the method as strings with the numbers substituted, ending in the answer.
-- `errorRules`: an array of `{id, test(user, correct, params), explanation}`. Write rules that test for common, specific mistakes. Examples: sign flipped (user equals the negative of correct); off by a power of ten (unit or percent slip); user equals the result of a known wrong formula (compute that wrong formula in the generator); left-to-right evaluation where precedence was needed; answer right but rounded too early.
-- `hints`: a three-level ladder. Level 1 names what to identify. Level 2 names the method or formula. Level 3 shows the first step with numbers filled in. Never reveal the final answer in a hint.
-- `guide`: a short concept note shown when no error rule matches.
-- `study`: the type's study-guide section, as `{src, idea, steps[], traps[], talk[]}`:
-  - `src`: the source question(s) the type is modeled on.
-  - `idea`: one sentence on what the problem asks you to do.
-  - `steps`: the mechanics, numbered, general (no specific numbers), from first principles to the answer.
-  - `traps`: the common mistakes, each phrased as what goes wrong and why.
-  - `talk`: two or three open questions to discuss with a study agent (why a step works, what would change if…).
+- **Concepts**, usually 2 to 5: the ideas a student must be able to explain. Each becomes one deck.
+- **Drills**, usually 2 to 5: the kinds of problem solved with one method. Take them from the homework, past exams and worked examples, and record the source of each. Do not invent formats the course never uses.
+- **Links**: every concept points to the drills that practice it, and every drill is reached from at least one concept.
+- **Mistakes**: from solution keys and instructor notes where possible. Tell the user which ones you inferred.
 
-Also write, once per page, `FOUNDATIONS`: the subject's first principles as a numbered list (about 6–10 items), each stated plainly with the reason behind it. Everything in the type sections should trace back to one of these.
+For a course of more than about four lectures, show the user this plan in a short table before writing, unless they told you to go ahead.
 
-## 3. App requirements
+## 3. Write the course file
 
-- One HTML file. Vanilla JS and CSS variables. No external network calls, CDNs or fonts unless the user asks. Keep it readable in the artifact viewer.
-- Home view: one section per entry in `SESSIONS`, in order, headed "<label> · <concept>", each holding a card per type with its name, source, a one-line description and recent accuracy. Do not split the page into other groupings (such as mid-term vs. final) unless the user asks.
-- Controls: type chips or cards, a level selector, a "New problem" button (for the current type), and one "Mixed set" option across all types. Avoid repeating any of the last 20 seeds.
-- Answer input that matches `answerKind`. Enter submits.
-- On a wrong answer: if an error rule matches, show its explanation labeled as a likely cause, not a certainty. If none matches, show the concept guide and a collapsed "Compare with solution" section. Offer Retry in both cases.
-- Hint module: a Hint button reveals one level at a time. Track hints used for each problem.
-- Session summary: correct without hints, correct with hints, incorrect, counted per type, with the types that have the most errors listed first.
-- Persist progress with localStorage only if the user asks. Wrap every read and write in try/catch, because artifact storage can be empty or throw.
-- Write math as plain text with Unicode symbols and superscripts. Do not add MathJax unless the user asks.
-- Study-guide downloads (section 4): a "Study notes for this problem (.md)" button on every problem, and a "Full study guide (.md)" button on the home view. Save files through the artifact downloads capability (declare it on publish; load the artifact-capabilities skill first) and show a short status line (Saved …, cancelled, or not available).
+Copy `course.example.js`, keep its shapes, and replace everything in it: `COURSE`, `LABS`, `VISUALS`, `DECKS`, `DRILLS`. Write one lab at a time and run `check` after each.
 
-## 4. Study guides
+### Concept decks
 
-Both guides are Markdown, written to be pasted or attached into a chat with an AI study agent. Plain language, short sentences, no specific numbers outside the problem file's problem and answer sections. Both follow the session map, so the student studies in the same order the course taught it.
+A deck teaches one concept in 1 to 4 slides and ends with a quick check.
 
-### Per-problem guide (`Study notes: <type name>`)
+- One idea per slide. The title states the idea ("Marginal revenue is below price"), not the topic ("Marginal revenue").
+- 2 to 4 short points. Details belong in the notes.
+- **Every slide has a visual the student can move**, and moving it shows the slide's point. Prefer the lecture's own example and numbers. Good forms: a slider that moves a curve and its best point, a toggle between two cases, a step-through, a table that fills in row by row, something to click and get told why. A chart that only decorates is not enough.
+- The notes are what the instructor would say aloud: walk through the numbers on screen, say what to try, and name the trap.
+- The check asks for the idea, not a definition, and its wrong options are real misconceptions.
 
-Built from the live problem on screen, in this order:
+### Visuals
 
-1. **Agent note** (a blockquote addressed to the study agent): who the student is and what the exam is, how to coach (Socratically: ask what comes next, check reasoning, hints before answers), the course's own conventions and vocabulary, and an explicit instruction not to reveal anything under "Answer key" until asked.
-2. **Where this sits in the course**: the type's session label and concept, and the other drills in the same session.
-3. **First principles**: the `FOUNDATIONS` list.
-4. **The type's section**: source, the idea, Mechanics (numbered steps), Common mistakes, Talk it through.
-5. **The problem**: the prompt as shown, converted to text (tables as `a | b | c` rows).
-6. **What I have entered so far**: each answer field with the student's current entry, or "(blank)".
-7. **Hints, in order**: the full three-level ladder with this problem's numbers.
-8. **Answer key (reveal only when asked)**: correct answers and the worked solution with this problem's numbers.
-9. A footer line with the date and the page's name.
+A visual returns `{sliders, toggles, presets, state, actions, pick, draw}`; all but `draw` are optional. `draw(v, state)` returns HTML, so `check` can run it at every extreme. Build it from the kit: `chart`, `bars`, `outs`, `table`. Write each one once with parameters: the same visual can serve a slide, the lab's `sandbox`, and a drill's "Explore this problem" loaded with that problem's numbers. Use `workspace` on a lab for one larger hands-on tool when a skill needs repeated practice with instant feedback.
 
-### Full guide (`<course>: study guide`)
+Write chart labels and slide text so color is never the only clue to which line is which.
 
-General, with no generated numbers, in this order:
+### Drills
 
-1. **Agent note** (same as above, minus the answer-key line).
-2. **First principles**: the `FOUNDATIONS` list.
-3. **The patterns that repeat**: 4–6 cross-cutting patterns, each naming which types (and sessions) share it (for example "same equation solved in opposite directions", "methods change timing, not totals").
-4. **One part per session group**, in `SESSIONS` order: a heading "<label> · <concept>", then one section per type in that group: source, the idea, Mechanics, Common mistakes, Talk it through.
-5. **Out of scope**: what the instructor says is not covered, if the materials say so.
+`generate(r, level)` returns `{prompt, fields, hints, guide, solution}`, plus optional `explore` and `model`.
 
-If the session is attached to a Project, also save the full guide there (for example `claude/<course>-study-guide.md`) so later chats can use it without a download.
+- Draw every number from `r`, never `Math.random()`. Compute every answer in code; never type one in.
+- Draw again when a problem is ambiguous: ties, a decision too close to call, an unrealistic or ugly value. Use realistic sizes.
+- Levels: `easy` has fewer steps, `exam` matches the real exam, `hard` adds a twist. Add `source` when there is an original question, with its exact numbers.
+- Ask for intermediate values when the route matters, so the checker can find the first wrong step.
+- `errs` pairs a wrong value with what led to it. Compute that value the way the student would get it: the skipped step, the swapped sign, the wrong formula. Explain the cause and the fix in a sentence. For `choice`, `radio` and `cells`, explain each wrong option.
+- Three hints: what to look for, then the method, then the first step with this problem's numbers. Never the final answer.
+- The solution shows each step with numbers, then `writeup(...)`: the answer as it should be written on the exam, with the reason.
+- `study` holds the general version for the study guide: the idea, steps, traps, and open questions to talk through.
+- Set `COURSE.excel` and return `model` only when the course or exam uses spreadsheets. `model` is the method laid out with live formulas.
 
-## 5. Verify before publishing
+### Course settings
 
-Run the generator in Node, not in your head:
+- `accent` and `brand`: one color for the course, and a stronger shade of it. Pick one that suits the subject and reads clearly on a near-black background. Green, red and amber already mean right, wrong and hint, so avoid those.
+- `agentNote` and `tutor`: what an AI coach needs to know, including the conventions, the exam format, and to coach with questions before answers. Include personal details such as a name only if the user asks; anyone who opens the page can read them.
+- `foundations`: 3 to 10 first principles that everything else follows from. `patterns`: ideas that repeat across lectures.
 
-- For every type and level, generate about 200 seeds. Confirm each answer is finite, each prompt is non-empty, each solution's last step contains the answer, and the answer is reproducible from its seed.
-- For every error rule, confirm it fires on at least one generated problem. A rule that never fires is dead code, so fix or remove it.
-- Confirm that no error rule fires on a correct answer, and that the correct answer passes the checker for every `answerKind`.
-- Confirm every type appears in exactly one `SESSIONS` group, the groups follow syllabus order, and every type has a `study` section.
-- Confirm the per-problem guide builds for every type and the full guide builds once, with no errors.
-- Open the page, screenshot it, and check the layout at desktop and phone widths.
+## 4. Design rules
 
-Fix every failure before publishing.
+The styles already do this. Keep to it in anything you add:
+
+- Dark only: translucent panes over a still aurora, rounded 22px, with no blur filters.
+- A large title ending in a period in the course color, then a plain sentence and a few facts. No small capitals label above it.
+- Course color for identity and highlights, blue for the main button, dashed outlines for other buttons.
+- A sidebar that folds to a rail and is remembered; on phones, a menu. The page is exactly one screen tall and only the main pane scrolls.
+- One centered dialog for anything that pops up. No side drawers and no browser pop-ups.
+- Plain words, sentence case, numbers in aligned columns.
+
+## 5. Check and build
+
+```bash
+node <skill>/scripts/lab.mjs check course.js
+node <skill>/scripts/lab.mjs build course.js -o lab.html
+```
+
+`check` runs 200 seeds of every drill at every level and every visual at its extremes. Errors block the build. Read the warnings too: fix them or know why they are fine. It cannot tell whether the content is right, so also:
+
+- Work each `source` problem against the official solution, and compare slide numbers with the lecture's. Where you and the solution key disagree, tell the user; do not quietly pick one.
+- Read two generated problems per drill as a student would. Is anything missing, unclear or unrealistic?
+- Open the page at desktop and phone widths. Go through every deck, move every visual, answer one problem wrong and one right, and check the console for errors.
+
+If Node is not available, say that the generators were not tested.
 
 ## 6. Deliver
 
-- Publish with the Artifact tool. Title it with the course and topic.
-- Reply with a short summary: the session groups and the types in each, which materials each type came from, the two study-guide downloads, and the diagnosis limits (below). Name any type the materials did not support well.
-- If the user asks for the .html file itself, give that file and do not publish it.
+- Publish `lab.html` as an artifact titled with the course name. Publish from the file if you can, so nothing is retyped.
+- Declare two capabilities for the page: `downloads` (study notes and Excel files) and `sample` (the tutor). Without them, downloads say they are unavailable and the tutor stays hidden; everything else works.
+- When updating a published lab, keep `COURSE.id` and the ids of labs, decks and drills, or the student loses their progress.
+- If the user asks for the `.html` file, give them that.
 
-## Limits to state to the user
+Reply with the labs and what is in each, where the drills came from, what you inferred or could not cover, and these limits:
 
-- Error diagnosis matches the submitted answer against known mistake patterns. It cannot see the student's working. For types where the route matters, add optional "intermediate value" fields so the checker can locate the first wrong step.
-- Problems come from templates, so variety is bounded by the types in the materials. Say so when the materials cover only a few types.
-- The per-problem guide contains the answer key; the agent note asks the agent to hold it back, but anyone reading the file can see it.
+- Feedback names a likely cause by matching the answer to known mistakes. It cannot see the student's work.
+- Drills are templates, so practice varies the numbers more than the question.
+- Progress is saved in one browser only.
+- The study notes contain the answer key, with a request to the coach not to reveal it early.
+- Keep course files private if the instructor's terms require it. The lab reuses their examples, so check before making it public.
